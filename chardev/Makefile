@@ -2,8 +2,8 @@
 BR := /home/student/abra/oriks/rpi-buildroot-2026.08
 
 # What to cross compile for
-ARCH := arm64
-CROSS_COMPILE := $(BR)/output/host/bin/aarch64-linux-
+ARCH ?= arm64
+CROSS_COMPILE ?= $(BR)/output/host/bin/aarch64-linux-
 
 # The kernel that runs on the Pi (Buildroot built it)
 # find the exact name with:  ls -d $(BR)/output/build/linux-*
