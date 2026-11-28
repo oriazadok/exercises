@@ -6,8 +6,7 @@ ARCH ?= arm64
 CROSS_COMPILE ?= $(BR)/output/host/bin/aarch64-linux-
 
 # The kernel that runs on the Pi (Buildroot built it)
-# find the exact name with:  ls -d $(BR)/output/build/linux-*
-KDIR := $(BR)/output/build/linux-custom
+KDIR ?= $(BR)/output/build/linux-custom
 
 # The module to build: hello.c -> hello.ko
 obj-m := hello.o
