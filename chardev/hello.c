@@ -3,16 +3,24 @@
 #include <linux/cdev.h>
 #include <linux/device.h>
 #include <linux/atomic.h>
+#include <linux/mutex.h>
+#include <linux/uaccess.h>
+#include <linux/minmax.h>
 
 #define DEV_NAME "hello_dev"
 #define CLASS_NAME "hello_class"
 #define DEV_COUNT 1
+#define BUF_SIZE 1024
 
 struct hello_dev {
 	struct cdev cdev;
 	atomic_t open_now;
 	atomic_t total_opens;
 	atomic_t total_closes;
+
+	char data[BUF_SIZE];
+	size_t size;
+	struct mutex lock;
 };
 
 static dev_t hello_devt;
@@ -47,15 +55,85 @@ static int hello_release(struct inode *inode, struct file *filp) {
 	return 0;
 }
 
+static ssize_t hello_read(struct file *filp, char __user *buff, size_t count, loff_t *offp) {
+
+	struct hello_dev *dev = filp->private_data;
+	size_t n;
+ 
+	if (mutex_lock_interruptible(&dev->lock)) {
+		return -ERESTARTSYS;
+	}
+ 
+
+	if (*offp >= dev->size) {
+		mutex_unlock(&dev->lock);
+		return 0;
+	}
+ 
+	n = min_t(size_t, count, dev->size - *offp);
+ 
+	if (copy_to_user(buff, dev->data + *offp, n)) {
+		mutex_unlock(&dev->lock);
+		return -EFAULT;
+	}
+ 
+	*offp += n;
+	mutex_unlock(&dev->lock);
+ 
+	pr_info("hello: read  %zu bytes, pos now %lld\n", n, *offp);
+	return n;
+
+}
+
+static ssize_t hello_write(struct file *filp, const char __user *buff, size_t count, loff_t *offp) {
+
+	struct hello_dev *dev = filp->private_data;
+	size_t n;
+ 
+	if (mutex_lock_interruptible(&dev->lock))
+		return -ERESTARTSYS;
+ 
+	if (*offp >= BUF_SIZE) {
+		mutex_unlock(&dev->lock);
+		return -ENOSPC;
+	}
+ 
+	/* don't write past the end of the buffer */
+	n = min_t(size_t, count, BUF_SIZE - *offp);
+ 
+	if (copy_from_user(dev->data + *offp, buff, n)) {
+		mutex_unlock(&dev->lock);
+		return -EFAULT;
+	}
+ 
+	*offp += n;
+	if (*offp > dev->size) {
+		dev->size = *offp;
+	}
+
+	mutex_unlock(&dev->lock);
+ 
+	pr_info("hello: write %zu bytes, pos now %lld, size %zu\n", n, *offp, dev->size);
+
+	return n;
+}
+
+
 static const struct file_operations hello_fops = {
 	.owner = THIS_MODULE,
 	.open = hello_open,
 	.release = hello_release,
+	.read = hello_read,
+	.write = hello_write,
+	.llseek = default_llseek,
 };
 
 static int __init hello_init(void) {
 
 	int ret;
+
+	mutex_init(&hello.lock);
+	hello.size = 0;
 
 	// Get a device number
 	ret = alloc_chrdev_region(&hello_devt, 0, DEV_COUNT, DEV_NAME);
