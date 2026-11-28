@@ -7,6 +7,8 @@
 #include <linux/uaccess.h>
 #include <linux/minmax.h>
 
+#include "hello_ioctl.h"
+
 #define DEV_NAME "hello_dev"
 #define CLASS_NAME "hello_class"
 #define DEV_COUNT 1
@@ -14,9 +16,11 @@
 
 struct hello_dev {
 	struct cdev cdev;
-	atomic_t open_now;
+
 	atomic_t total_opens;
 	atomic_t total_closes;
+	atomic_t bytes_read;
+	atomic_t bytes_written;
 
 	char data[BUF_SIZE];
 	size_t size;
@@ -34,11 +38,9 @@ static int hello_open(struct inode *inode, struct file *filp) {
 
 	filp->private_data = dev;
 
-	atomic_inc(&dev->open_now);
 	atomic_inc(&dev->total_opens);
 
-	pr_info("hello: open , open_now=%d total_opens=%d\n", 
-		atomic_read(&dev->open_now), atomic_read(&dev->total_opens));
+	// pr_info("hello: open, total_opens=%d\n", atomic_read(&dev->total_opens));
 
 	return 0;
 }
@@ -47,11 +49,9 @@ static int hello_release(struct inode *inode, struct file *filp) {
 
 	struct hello_dev *dev = filp->private_data;
 
-	atomic_dec(&dev->open_now);
 	atomic_inc(&dev->total_closes);
 
-	pr_info("hello: close , open_now=%d total_closes=%d\n", 
-		atomic_read(&dev->open_now), atomic_read(&dev->total_closes));
+	// pr_info("hello: close, total_closes=%d\n", atomic_read(&dev->total_closes));
 	return 0;
 }
 
@@ -80,7 +80,7 @@ static ssize_t hello_read(struct file *filp, char __user *buff, size_t count, lo
 	*offp += n;
 	mutex_unlock(&dev->lock);
  
-	pr_info("hello: read  %zu bytes, pos now %lld\n", n, *offp);
+	// pr_info("hello: read  %zu bytes, pos now %lld\n", n, *offp);
 	return n;
 
 }
@@ -113,11 +113,39 @@ static ssize_t hello_write(struct file *filp, const char __user *buff, size_t co
 
 	mutex_unlock(&dev->lock);
  
-	pr_info("hello: write %zu bytes, pos now %lld, size %zu\n", n, *offp, dev->size);
+	// pr_info("hello: write %zu bytes, pos now %lld, size %zu\n", n, *offp, dev->size);
 
 	return n;
 }
 
+static long hello_ioctl(struct file *filp, unsigned int cmd, unsigned long arg) {
+	struct hello_dev *dev = filp->private_data;
+	struct hello_stats st;
+
+	switch (cmd) {
+	case HELLO_STATS_GET:
+
+		st.total_opens   = atomic_read(&dev->total_opens);
+		st.total_closes  = atomic_read(&dev->total_closes);
+		st.bytes_read    = atomic_read(&dev->bytes_read);
+		st.bytes_written = atomic_read(&dev->bytes_written);
+
+		/* arg = address of the user's struct hello_stats */
+		if (copy_to_user((void __user *)arg, &st, sizeof(st)))
+			return -EFAULT;
+		return 0;
+
+	case HELLO_STATS_CLEAR:
+		atomic_set(&dev->total_opens, 0);
+		atomic_set(&dev->total_closes, 0);
+		atomic_set(&dev->bytes_read, 0);
+		atomic_set(&dev->bytes_written, 0);
+		return 0;
+
+	default:
+		return -ENOTTY;
+	}
+}
 
 static const struct file_operations hello_fops = {
 	.owner = THIS_MODULE,
@@ -126,6 +154,7 @@ static const struct file_operations hello_fops = {
 	.read = hello_read,
 	.write = hello_write,
 	.llseek = default_llseek,
+	.unlocked_ioctl = hello_ioctl,
 };
 
 static int __init hello_init(void) {
@@ -133,7 +162,6 @@ static int __init hello_init(void) {
 	int ret;
 
 	mutex_init(&hello.lock);
-	hello.size = 0;
 
 	// Get a device number
 	ret = alloc_chrdev_region(&hello_devt, 0, DEV_COUNT, DEV_NAME);
