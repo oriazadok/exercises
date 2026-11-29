@@ -79,6 +79,7 @@ static ssize_t hello_read(struct file *filp, char __user *buff, size_t count, lo
  
 	*offp += n;
 	mutex_unlock(&dev->lock);
+	atomic_add(n, &dev->bytes_read);
  
 	// pr_info("hello: read  %zu bytes, pos now %lld\n", n, *offp);
 	return n;
@@ -98,7 +99,6 @@ static ssize_t hello_write(struct file *filp, const char __user *buff, size_t co
 		return -ENOSPC;
 	}
  
-	/* don't write past the end of the buffer */
 	n = min_t(size_t, count, BUF_SIZE - *offp);
  
 	if (copy_from_user(dev->data + *offp, buff, n)) {
@@ -112,6 +112,7 @@ static ssize_t hello_write(struct file *filp, const char __user *buff, size_t co
 	}
 
 	mutex_unlock(&dev->lock);
+	atomic_add(n, &dev->bytes_written);
  
 	// pr_info("hello: write %zu bytes, pos now %lld, size %zu\n", n, *offp, dev->size);
 
