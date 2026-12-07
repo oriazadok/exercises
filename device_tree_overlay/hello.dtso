@@ -1,0 +1,11 @@
+/dts-v1/;
+/plugin/;
+
+&{/} {
+        hello_node {
+                compatible = "hello-node";
+                #address-cells = <1>;
+                #size-cells = <1>;
+                hello,enabled;
+        };
+};
